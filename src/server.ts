@@ -4,6 +4,7 @@ import { z } from "zod";
 
 interface Env {
   AI: Ai;
+  GEMINI_API_KEY?: string;
 }
 
 const systemInstruction = `
@@ -104,6 +105,90 @@ type GeminiReply = {
   }>;
 };
 
+type LyriaBlock = {
+  type?: string;
+  text?: string;
+  data?: string;
+  mime_type?: string;
+};
+
+type LyriaInteraction = {
+  status?: string;
+  steps?: Array<{ type?: string; content?: LyriaBlock[] }>;
+  errors?: Array<{ code?: string; message?: string }>;
+  error?: { code?: string; message?: string };
+};
+
+type SongResult =
+  | { error: string }
+  | { lyrics: string; audio: { data: string; mimeType: string } };
+
+// One REST call to the model, mirroring the documented curl example.
+const LYRIA_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const LYRIA_API_REVISION = "2026-05-20";
+const LYRIA_TIMEOUT_MS = 300_000;
+
+function lyriaPrompt(lyrics: string, musicStyle?: string) {
+  const style = musicStyle?.trim() ? `Musical style:\n${musicStyle.trim()}\n\n` : "";
+  return `${style}Create a full song that sings these lyrics exactly as written:\n\n${lyrics.trim()}`;
+}
+
+function lyriaHttpError(status: number, body: string) {
+  try {
+    const parsed = JSON.parse(body) as { error?: { code?: string; message?: string } };
+    if (parsed.error?.message) {
+      return `Lyria 4 returned HTTP ${status} (${parsed.error.code ?? "error"}): ${parsed.error.message}`;
+    }
+  } catch {
+    // Body was not JSON, fall through to the raw dump.
+  }
+  return `Lyria 4 returned HTTP ${status}: ${body.slice(0, 500)}`;
+}
+
+async function generateSong(apiKey: string, prompt: string): Promise<SongResult> {
+  const res = await fetch(LYRIA_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Api-Revision": LYRIA_API_REVISION,
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify({ model: "lyria-4", input: prompt }),
+    signal: AbortSignal.timeout(LYRIA_TIMEOUT_MS),
+  });
+
+  const body = await res.text();
+  if (!res.ok) return { error: lyriaHttpError(res.status, body) };
+
+  let interaction: LyriaInteraction;
+  try {
+    interaction = JSON.parse(body) as LyriaInteraction;
+  } catch {
+    return { error: `Lyria 4 returned a non-JSON body: ${body.slice(0, 500)}` };
+  }
+
+  const text: string[] = [];
+  let audio: { data: string; mimeType: string } | undefined;
+  for (const step of interaction.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const block of step.content ?? []) {
+      if (block.type === "text" && typeof block.text === "string") text.push(block.text);
+      if (block.type === "audio" && typeof block.data === "string") {
+        audio = { data: block.data, mimeType: block.mime_type ?? "audio/mpeg" };
+      }
+    }
+  }
+
+  if (!audio) {
+    const reason = [interaction.status, interaction.errors?.[0]?.code ?? interaction.error?.code]
+      .filter(Boolean)
+      .join(", ");
+    return { error: `Lyria 4 returned no audio${reason ? ` (${reason})` : ""}.` };
+  }
+
+  return { lyrics: text.join("\n\n").trim(), audio };
+}
+
 function failure(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
 }
@@ -169,6 +254,36 @@ function createServer(env: Env) {
     if (!text?.trim()) return failure(`Gemini returned no lyric text. Response: ${JSON.stringify(reply)}`);
     if (text.startsWith("INPUT_ERROR")) return failure(text);
     return { content: [{ type: "text" as const, text }] };
+  });
+
+  server.registerTool("lyria-4", {
+    title: "Lyria 4 Song",
+    description: "Turn finished lyrics into a full song with Lyria 4. Lyrics in, a 48 kHz MP3 song plus the sung lyrics out.",
+    inputSchema: z.object({
+      lyrics: z
+        .string()
+        .regex(/\S/, "Lyrics are required.")
+        .meta({ format: "textarea" })
+        .describe("Song lyrics, ideally with [Verse 1] and [Chorus] section labels"),
+      musicStyle: z.string().optional().describe("Musical style: genre, tempo, instrumentation"),
+    }),
+  }, async ({ lyrics, musicStyle }) => {
+    const apiKey = env.GEMINI_API_KEY;
+    if (!apiKey) return failure("GEMINI_API_KEY is not set on this server. Add it with `wrangler secret put GEMINI_API_KEY`.");
+
+    const song = await generateSong(apiKey, lyriaPrompt(lyrics, musicStyle)).catch(
+      (err: unknown): SongResult => ({
+        error: `Lyria 4 request failed: ${err instanceof Error ? err.message : String(err)}`,
+      }),
+    );
+    if ("error" in song) return failure(song.error);
+
+    return {
+      content: [
+        { type: "text" as const, text: song.lyrics || lyrics },
+        { type: "audio" as const, data: song.audio.data, mimeType: song.audio.mimeType },
+      ],
+    };
   });
 
   return server;

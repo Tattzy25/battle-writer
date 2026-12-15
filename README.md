@@ -17,6 +17,19 @@ pnpm start
 
 Open the browser to see the built-in tool tester, or connect with the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) at `http://localhost:5173/mcp`.
 
+## Tools
+
+- **`battle-writer`** — comeback lyrics from the original diss track. Takes a prompt plus optional image, audio, lyrics and music style, and runs on Workers AI.
+- **`lyria-4`** — turns finished lyrics into a full song with Lyria 4 and returns the sung lyrics plus a 48 kHz MP3. Lyrics only, no image input. It makes one REST call to the Gemini Interactions API, the same request as the documented curl example.
+
+`lyria-4` needs a Gemini API key as a Worker secret:
+
+```sh
+wrangler secret put GEMINI_API_KEY
+```
+
+For local dev, put `GEMINI_API_KEY=...` in `.dev.vars`.
+
 ## How it works
 
 ```typescript
