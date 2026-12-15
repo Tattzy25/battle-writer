@@ -28,7 +28,7 @@ interface McpTool {
   description?: string;
   inputSchema?: {
     type: string;
-    properties?: Record<string, { type: string; description?: string }>;
+    properties?: Record<string, { type: string; description?: string; format?: string }>;
     required?: string[];
   };
 }
@@ -47,6 +47,7 @@ interface ServerInfo {
 interface ToolResult {
   label: string;
   text: string;
+  audioUrl?: string;
   isError: boolean;
   timestamp: number;
 }
@@ -154,23 +155,39 @@ function ToolCard({
               {tool.inputSchema?.required?.includes(key) && (
                 <span className="text-red-500"> *</span>
               )}
-              <input
-                aria-label={key}
-                type={
-                  schema.type === "number" || schema.type === "integer"
-                    ? "number"
-                    : "text"
-                }
-                value={args[key] || ""}
-                onChange={(e) =>
-                  setArgs((prev) => ({
-                    ...prev,
-                    [key]: e.target.value
-                  }))
-                }
-                placeholder={schema.description || key}
-                className="mt-1 w-full px-3 py-1.5 text-sm rounded-lg border border-kumo-line bg-kumo-base text-kumo-default placeholder:text-kumo-inactive focus:outline-none focus:ring-1 focus:ring-kumo-accent"
-              />
+              {schema.type === "string" && schema.format === "textarea" ? (
+                <textarea
+                  aria-label={key}
+                  rows={4}
+                  value={args[key] || ""}
+                  onChange={(e) =>
+                    setArgs((prev) => ({
+                      ...prev,
+                      [key]: e.target.value
+                    }))
+                  }
+                  placeholder={schema.description || key}
+                  className="mt-1 w-full px-3 py-1.5 text-sm rounded-lg border border-kumo-line bg-kumo-base text-kumo-default placeholder:text-kumo-inactive focus:outline-none focus:ring-1 focus:ring-kumo-accent"
+                />
+              ) : (
+                <input
+                  aria-label={key}
+                  type={
+                    schema.type === "number" || schema.type === "integer"
+                      ? "number"
+                      : "text"
+                  }
+                  value={args[key] || ""}
+                  onChange={(e) =>
+                    setArgs((prev) => ({
+                      ...prev,
+                      [key]: e.target.value
+                    }))
+                  }
+                  placeholder={schema.description || key}
+                  className="mt-1 w-full px-3 py-1.5 text-sm rounded-lg border border-kumo-line bg-kumo-base text-kumo-default placeholder:text-kumo-inactive focus:outline-none focus:ring-1 focus:ring-kumo-accent"
+                />
+              )}
             </label>
           </div>
         ))}
@@ -340,15 +357,31 @@ function App() {
       );
       const result = res.data?.result as
         | {
-            content?: Array<{ type: string; text?: string }>;
+            content?: Array<{
+              type: string;
+              text?: string;
+              data?: string;
+              mimeType?: string;
+            }>;
             isError?: boolean;
           }
         | undefined;
-      const text = result?.content?.[0]?.text ?? JSON.stringify(result);
+      const content = result?.content ?? [];
+      const text =
+        content
+          .filter((block) => block.type === "text")
+          .map((block) => block.text ?? "")
+          .join("\n\n") || JSON.stringify(result);
+      const audio = content.find(
+        (block) => block.type === "audio" && block.data
+      );
       setResults((prev) => [
         {
           label: name,
           text,
+          audioUrl: audio?.data
+            ? `data:${audio.mimeType || "audio/mpeg"};base64,${audio.data}`
+            : undefined,
           isError: result?.isError ?? false,
           timestamp: Date.now()
         },
@@ -583,6 +616,13 @@ function App() {
                             >
                               {r.text}
                             </p>
+                            {r.audioUrl && (
+                              <audio
+                                controls
+                                src={r.audioUrl}
+                                className="mt-2 w-full"
+                              />
+                            )}
                           </div>
                           <span className="text-[10px] text-kumo-inactive tabular-nums shrink-0">
                             {new Date(r.timestamp).toLocaleTimeString()}
