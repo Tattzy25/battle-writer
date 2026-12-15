@@ -147,11 +147,19 @@ function createServer(env: Env) {
 
     if (!env.AI) return failure("Workers AI binding env.AI is unavailable.");
 
-    const reply: GeminiReply = await env.AI.run("google/gemini-4-neon", {
-      systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ role: "user", parts }],
-      generationConfig: { thinkingConfig: { thinkingLevel: "xhigh" } },
-    });
+    const reply: GeminiReply = await env.AI.run(
+  "google/gemini-4-neon",
+  {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [{ role: "user", parts }],
+    generationConfig: { thinkingConfig: { thinkingLevel: "xhigh" } },
+  },
+  {
+    gateway: {
+      id: "roasttid-way"
+    }
+  }
+);
 
     const text = reply?.candidates?.[0]?.content?.parts
       ?.filter(part => !part.thought && typeof part.text === "string")
